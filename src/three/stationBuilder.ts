@@ -1,0 +1,312 @@
+import * as THREE from 'three';
+import { groundHeightAt, STATION_BAY_POS, STATION_CENTER } from '../game/terrainMath';
+import { ProceduralTextureSet } from './proceduralTextures';
+
+export interface StationCollider {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface StationBuildResult {
+  group: THREE.Group;
+  radarDish: THREE.Group;
+  bayBeaconLight: THREE.PointLight;
+  colliders: StationCollider[];
+  dispose: () => void;
+}
+
+export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftwareGl: boolean): StationBuildResult {
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const group = new THREE.Group();
+  const baseY = groundHeightAt(STATION_CENTER.x, STATION_CENTER.z);
+  group.position.set(STATION_CENTER.x, baseY, STATION_CENTER.z);
+
+  const colliders: StationCollider[] = [];
+  const addCollider = (localX: number, localZ: number, radius: number) => {
+    colliders.push({
+      x: STATION_CENTER.x + localX,
+      z: STATION_CENTER.z + localZ,
+      radius,
+    });
+  };
+
+  // Materials
+  const shellMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.stationPanelMap,
+      roughness: 0.62,
+      metalness: 0.35,
+    }),
+  );
+  const darkMetalMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x2d333d,
+      roughness: 0.45,
+      metalness: 0.72,
+    }),
+  );
+  const rustyTrussMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x705446,
+      roughness: 0.78,
+      metalness: 0.48,
+    }),
+  );
+  const solarMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xd99b7c, // Dusty tinted solar array
+      map: textures.solarPanelMap,
+      roughness: 0.42,
+      metalness: 0.28,
+    }),
+  );
+  const windowGlassMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x162433,
+      roughness: 0.35,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.68,
+      clearcoat: 0.6,
+    }),
+  );
+  const interiorAmberMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1f2937,
+      emissive: new THREE.Color(0xd97706),
+      emissiveIntensity: 0.75,
+      roughness: 0.5,
+    }),
+  );
+  const padMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.hazardPadMap,
+      roughness: 0.78,
+      metalness: 0.18,
+    }),
+  );
+
+  // 1. Main Octagonal Laboratory & Habitation Module (with visible interior through observation windows)
+  const habRadius = 5.4;
+  const habWall = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(habRadius, habRadius + 0.35, 3.6, 8, 1, false)),
+    shellMat,
+  );
+  habWall.position.set(-2.5, 1.8, -1.5);
+  habWall.castShadow = !isSoftwareGl;
+  habWall.receiveShadow = true;
+  group.add(habWall);
+  addCollider(-2.5, -1.5, habRadius + 0.7);
+
+  // Domed Roof Cap seated flush with structural collar ring
+  const collarRing = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(habRadius + 0.16, habRadius + 0.16, 0.36, 8)),
+    darkMetalMat,
+  );
+  collarRing.position.set(-2.5, 3.6, -1.5);
+  group.add(collarRing);
+
+  const domeRoof = new THREE.Mesh(
+    track(new THREE.SphereGeometry(habRadius * 0.98, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+    shellMat,
+  );
+  domeRoof.scale.set(1, 0.62, 1);
+  domeRoof.position.set(-2.5, 3.6, -1.5);
+  domeRoof.castShadow = !isSoftwareGl;
+  group.add(domeRoof);
+
+  // Observation Window Bay (facing south toward rover spawn + charging bay) with interior consoles/bunks/sample racks
+  const obsBay = new THREE.Group();
+  obsBay.position.set(-2.5, 1.75, 3.8);
+  group.add(obsBay);
+
+  const bayFrame = new THREE.Mesh(track(new THREE.BoxGeometry(4.6, 2.5, 1.6)), darkMetalMat);
+  obsBay.add(bayFrame);
+
+  // Recessed illuminated interior room behind glass
+  const interiorBack = new THREE.Mesh(
+    track(new THREE.BoxGeometry(4.1, 2.0, 0.2)),
+    track(new THREE.MeshStandardMaterial({ color: 0x3b4452, roughness: 0.85 })),
+  );
+  interiorBack.position.set(0, 0, 0.45);
+  obsBay.add(interiorBack);
+
+  // Old flickering diagnostic monitors, lab bench & dusty sample racks visible inside
+  const monitor1 = new THREE.Mesh(track(new THREE.BoxGeometry(0.75, 0.48, 0.14)), interiorAmberMat);
+  monitor1.position.set(-1.1, 0.2, 0.62);
+  obsBay.add(monitor1);
+
+  const monitor2 = new THREE.Mesh(track(new THREE.BoxGeometry(0.65, 0.42, 0.14)), interiorAmberMat);
+  monitor2.position.set(0.1, 0.22, 0.62);
+  obsBay.add(monitor2);
+
+  const sampleRack = new THREE.Mesh(track(new THREE.BoxGeometry(0.9, 1.35, 0.35)), rustyTrussMat);
+  sampleRack.position.set(1.25, -0.25, 0.62);
+  obsBay.add(sampleRack);
+
+  const obsGlass = new THREE.Mesh(track(new THREE.PlaneGeometry(4.2, 1.8)), windowGlassMat);
+  obsGlass.position.set(0, 0.08, 0.82);
+  obsGlass.renderOrder = 2;
+  obsBay.add(obsGlass);
+
+  // Subtle warm interior light spilling through observation window
+  const labInteriorLight = new THREE.PointLight(0xf59e0b, 2.8, 13, 1.6);
+  labInteriorLight.position.set(-2.5, 2.0, 5.2);
+  group.add(labInteriorLight);
+
+  // 2. Pressurized Airlock Corridor & Secondary Sample Storage / Equipment Module
+  const airlockTunnel = new THREE.Mesh(track(new THREE.BoxGeometry(4.2, 2.4, 2.2)), darkMetalMat);
+  airlockTunnel.position.set(-9.2, 1.2, -1.5);
+  airlockTunnel.castShadow = !isSoftwareGl;
+  group.add(airlockTunnel);
+  addCollider(-9.2, -1.5, 2.4);
+
+  const storagePod = new THREE.Mesh(track(new THREE.CylinderGeometry(2.8, 3.0, 3.1, 6)), shellMat);
+  storagePod.position.set(-13.2, 1.55, -1.5);
+  storagePod.castShadow = !isSoftwareGl;
+  storagePod.receiveShadow = true;
+  group.add(storagePod);
+  addCollider(-13.2, -1.5, 3.4);
+
+  // Airlock Hatch facing East toward Rover Bay
+  const airlockDoor = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, 2.3, 1.9)), rustyTrussMat);
+  airlockDoor.position.set(2.9, 1.15, -1.5);
+  group.add(airlockDoor);
+
+  // 3. Exterior Rover Charging & Maintenance Bay at STATION_BAY_POS (11, -22) -> local (+11, +6)
+  const bayLocalX = STATION_BAY_POS.x - STATION_CENTER.x;
+  const bayLocalZ = STATION_BAY_POS.z - STATION_CENTER.z;
+
+  const padMesh = new THREE.Mesh(track(new THREE.BoxGeometry(8.2, 0.14, 8.2)), padMat);
+  padMesh.position.set(bayLocalX, 0.05, bayLocalZ);
+  padMesh.receiveShadow = true;
+  group.add(padMesh);
+
+  // Overhead Maintenance Gantry Arch (wide enough for rover to drive cleanly underneath!)
+  const pillarGeo = track(new THREE.BoxGeometry(0.45, 4.4, 0.45));
+  for (const px of [-3.6, 3.6]) {
+    const p = new THREE.Mesh(pillarGeo, rustyTrussMat);
+    p.position.set(bayLocalX + px, 2.2, bayLocalZ - 2.6);
+    p.castShadow = !isSoftwareGl;
+    group.add(p);
+    addCollider(bayLocalX + px, bayLocalZ - 2.6, 0.55);
+  }
+  const gantryBeam = new THREE.Mesh(track(new THREE.BoxGeometry(7.8, 0.45, 0.7)), darkMetalMat);
+  gantryBeam.position.set(bayLocalX, 4.35, bayLocalZ - 2.6);
+  gantryBeam.castShadow = !isSoftwareGl;
+  group.add(gantryBeam);
+
+  // Charging Pylon + Beacon Light
+  const chargerBox = new THREE.Mesh(track(new THREE.BoxGeometry(0.85, 1.85, 0.7)), darkMetalMat);
+  chargerBox.position.set(bayLocalX + 3.4, 0.95, bayLocalZ + 1.8);
+  group.add(chargerBox);
+  addCollider(bayLocalX + 3.4, bayLocalZ + 1.8, 0.75);
+
+  const beaconCap = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.18, 12, 10)),
+    track(
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: new THREE.Color(0x0ea5e9),
+        emissiveIntensity: 2.2,
+      }),
+    ),
+  );
+  beaconCap.position.set(bayLocalX + 3.4, 2.0, bayLocalZ + 1.8);
+  group.add(beaconCap);
+
+  const bayBeaconLight = new THREE.PointLight(0x38bdf8, 4.5, 22, 1.5);
+  bayBeaconLight.position.set(bayLocalX, 3.9, bayLocalZ);
+  group.add(bayBeaconLight);
+
+  // 4. High-Gain Communications Tower (tall landmark visible across the valley!)
+  const towerBase = new THREE.Mesh(track(new THREE.CylinderGeometry(0.7, 1.25, 1.1, 6)), darkMetalMat);
+  towerBase.position.set(-8.5, 0.55, -8.5);
+  group.add(towerBase);
+  addCollider(-8.5, -8.5, 1.5);
+
+  const mastTower = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.52, 10.5, 8)), rustyTrussMat);
+  mastTower.position.set(-8.5, 5.8, -8.5);
+  mastTower.castShadow = !isSoftwareGl;
+  group.add(mastTower);
+
+  const radarDish = new THREE.Group();
+  radarDish.position.set(-8.5, 10.8, -8.5);
+  group.add(radarDish);
+
+  const bigDishPts = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(0.8, 0.14),
+    new THREE.Vector2(1.5, 0.48),
+    new THREE.Vector2(2.05, 0.92),
+  ];
+  const bigDishMat = shellMat.clone();
+  bigDishMat.side = THREE.DoubleSide;
+  track(bigDishMat);
+  const bigDish = new THREE.Mesh(track(new THREE.LatheGeometry(bigDishPts, 24)), bigDishMat);
+  bigDish.rotation.x = Math.PI * 0.34;
+  radarDish.add(bigDish);
+
+  const towerLight = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.22, 10, 10)),
+    track(new THREE.MeshBasicMaterial({ color: 0xf97316 })),
+  );
+  towerLight.position.set(0, 1.1, 0);
+  radarDish.add(towerLight);
+
+  // 5. Abandoned Exterior Solar Array Farm (4 tilted dusty wings)
+  const panelGeo = track(new THREE.BoxGeometry(3.8, 0.08, 2.1));
+  const standGeo = track(new THREE.CylinderGeometry(0.12, 0.15, 1.25, 8));
+  for (let i = 0; i < 4; i++) {
+    const px = -12 + i * 4.5;
+    const pz = -12.5;
+    const stand = new THREE.Mesh(standGeo, darkMetalMat);
+    stand.position.set(px, 0.62, pz);
+    group.add(stand);
+
+    const panel = new THREE.Mesh(panelGeo, solarMat);
+    panel.position.set(px, 1.32, pz);
+    panel.rotation.x = 0.42;
+    // One damaged tilted array for environmental storytelling
+    if (i === 2) panel.rotation.z = 0.24;
+    panel.castShadow = !isSoftwareGl;
+    group.add(panel);
+    addCollider(px, pz, 1.6);
+  }
+
+  // 6. Scattered Equipment Crates, Fuel Cylinders & Broken Weather Mast
+  const crateGeo = track(new THREE.BoxGeometry(1.15, 0.95, 1.05));
+  const cratePositions = [
+    [3.8, 4.2, 0.3],
+    [4.9, 3.6, -0.4],
+    [-8.4, 3.5, 0.7],
+    [-10.2, 4.6, 0.15],
+  ];
+  for (const [cx, cz, rot] of cratePositions) {
+    const crate = new THREE.Mesh(crateGeo, rustyTrussMat);
+    crate.position.set(cx, 0.48, cz);
+    crate.rotation.y = rot;
+    crate.castShadow = !isSoftwareGl;
+    crate.receiveShadow = true;
+    group.add(crate);
+    addCollider(cx, cz, 0.85);
+  }
+
+  return {
+    group,
+    radarDish,
+    bayBeaconLight,
+    colliders,
+    dispose: () => {
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}

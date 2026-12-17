@@ -1,0 +1,8 @@
+{
+  "name": "Mars Rover: Search for Life",
+  "description": "A realistic 3D Mars planetary exploration and scientific discovery game featuring a six-wheel rocker-bogie rover, solar power management, an abandoned research station, underground caves, and a multi-stage search for extraterrestrial microbial life.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

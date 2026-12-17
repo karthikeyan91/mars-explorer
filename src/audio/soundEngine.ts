@@ -33,7 +33,11 @@ export class MarsSoundEngine {
       const ctx = new AudioCtx();
       this.ctx = ctx;
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.65;
+      // Start at 0 and ramp up gently to prevent a Web Audio DC-step startup thud
+      master.gain.setValueAtTime(0, ctx.currentTime);
+      if (!this.muted) {
+        master.gain.linearRampToValueAtTime(0.65, ctx.currentTime + 0.35);
+      }
       master.connect(ctx.destination);
       this.masterGain = master;
 
@@ -62,16 +66,22 @@ export class MarsSoundEngine {
       this.motorOsc2 = osc2;
       this.motorGain = motorGain;
 
-      // 2. Shared noise buffer for wind & regolith gravel crunch
+      // 2. Shared noise buffer for wind & regolith gravel crunch (DC-balanced to avoid loop thumps)
       const bufferSize = ctx.sampleRate * 2;
       const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
       let lastOut = 0;
+      let sum = 0;
       for (let i = 0; i < bufferSize; i++) {
         const white = Math.random() * 2 - 1;
         // Brown-pinkish noise smoothing
         data[i] = (lastOut + 0.06 * white) / 1.06;
         lastOut = data[i];
+        sum += data[i];
+      }
+      const mean = sum / bufferSize;
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] -= mean;
       }
 
       const windSrc = ctx.createBufferSource();
@@ -82,7 +92,7 @@ export class MarsSoundEngine {
       windFilter.frequency.value = 280;
       windFilter.Q.value = 1.4;
       const windGain = ctx.createGain();
-      windGain.gain.value = 0.025;
+      windGain.gain.value = 0;
       windSrc.connect(windFilter);
       windFilter.connect(windGain);
       windGain.connect(master);

@@ -66,6 +66,7 @@ import {
   readDualSenseInput,
   selectPreferredGamepad,
 } from '../game/gamepad';
+import { LoadedMarsAssets, loadMarsRealAssets } from './assetLoader';
 import { buildMarsWorld, MarsWorldHandle } from './marsWorldBuilder';
 import { createProceduralTextures, ProceduralTextureSet } from './proceduralTextures';
 import { buildMarsRover, RoverRig } from './roverBuilder';
@@ -127,6 +128,8 @@ export class MarsEngine {
   private rover: RoverRig;
   private station: StationBuildResult;
   private world: MarsWorldHandle;
+  private initialEnvMap: THREE.Texture | null = null;
+  private realAssets: LoadedMarsAssets | null = null;
 
   // Tire tracks ring buffer (per-wheel contact stamping)
   private trackMesh: THREE.InstancedMesh;
@@ -277,9 +280,10 @@ export class MarsEngine {
     this.scene.fog = this.fog;
     this.scene.background = new THREE.Color(0xd58a5e);
 
-    // Mandatory studio PBR environment map
+    // Mandatory studio PBR environment map (upgraded asynchronously to Goegap arid desert HDRI)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.initialEnvMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.initialEnvMap;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(56, width / height, 0.12, 700);
@@ -369,6 +373,26 @@ export class MarsEngine {
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
+
+    // Load local NASA GLB models, Poly Haven photoscanned rocks, 1K PBR terrain maps & desert HDRI
+    void loadMarsRealAssets(this.renderer, this.isSoftwareGl)
+      .then((assets) => {
+        if (this.disposed) {
+          assets.dispose();
+          return;
+        }
+        this.realAssets = assets;
+        if (assets.skyEnvMap) {
+          this.scene.environment = assets.skyEnvMap;
+          this.initialEnvMap?.dispose();
+          this.initialEnvMap = null;
+        }
+        this.world.applyRealWorldAssets(assets);
+        this.station.applyRealStationModels(assets);
+      })
+      .catch(() => {
+        // Fallback procedural assets remain active cleanly
+      });
 
     this.bindEvents();
     this.startLoop();
@@ -1731,6 +1755,7 @@ export class MarsEngine {
       ? 0.04
       : clamp(env.sunIntensity * 2.45 * (1 - this.weather.intensity * 0.55), 0.04, 2.45);
     this.hemiLight.intensity = insideCave ? 0.1 : 0.16 + env.sunIntensity * 0.58;
+    this.scene.environmentIntensity = insideCave ? 0.14 : 0.25 + env.sunIntensity * 0.75;
 
     // Night stars + Phobos & Deimos orbital positions
     this.world.starsMat.opacity = insideCave ? 0 : clamp((1 - dayWeight) * 0.92 * (1 - this.weather.intensity), 0, 0.92);
@@ -1859,6 +1884,8 @@ export class MarsEngine {
     this.station.dispose();
     this.world.dispose();
     this.textures.dispose();
+    this.realAssets?.dispose();
+    this.initialEnvMap?.dispose();
     this.trackMesh.geometry.dispose();
     (this.trackMesh.material as THREE.Material).dispose();
     this.wheelDustPoints.geometry.dispose();

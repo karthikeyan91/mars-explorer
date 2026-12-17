@@ -12,6 +12,7 @@ import {
 } from '../game/terrainMath';
 import { CollectibleCategory, DiscoverySite, WorldCollectible } from '../game/types';
 import { DISCOVERY_SITES, WORLD_COLLECTIBLES } from '../game/worldData';
+import { LoadedMarsAssets, NormalizedRockAsset } from './assetLoader';
 import { ProceduralTextureSet } from './proceduralTextures';
 
 export interface RockCollider {
@@ -67,6 +68,7 @@ export interface MarsWorldHandle {
   caveLights: THREE.PointLight[];
   syncCollectiblesVisibility: (collectedIds: ReadonlySet<string>) => void;
   updateWorldMarkers: (timeSec: number, discoveredIds: ReadonlySet<string>, nextClueSiteId: string | null) => void;
+  applyRealWorldAssets: (assets: LoadedMarsAssets) => void;
   dispose: () => void;
 }
 
@@ -738,19 +740,24 @@ export function buildMarsWorld(
   const ringGeo = track(new THREE.RingGeometry(1.8, 2.15, 28));
   ringGeo.rotateX(-Math.PI / 2);
 
+  let oldLanderSiteGroup: THREE.Group | null = null;
+  let proceduralLanderGroup: THREE.Group | null = null;
+
   for (const site of DISCOVERY_SITES) {
     const sg = new THREE.Group();
     const sy = groundHeightAt(site.x, site.z);
     sg.position.set(site.x, sy, site.z);
 
     if (site.id === 'site_old_lander') {
+      oldLanderSiteGroup = sg;
+      proceduralLanderGroup = new THREE.Group();
       const deck = new THREE.Mesh(
         track(new THREE.CylinderGeometry(1.2, 1.35, 0.55, 6)),
         track(new THREE.MeshStandardMaterial({ color: 0xffffff, map: textures.kaptonMap, roughness: 0.35, metalness: 0.85 })),
       );
       deck.position.y = 0.55;
       deck.rotation.set(0.22, 0.4, -0.18);
-      sg.add(deck);
+      proceduralLanderGroup.add(deck);
       for (let p = 0; p < 3; p++) {
         const wing = new THREE.Mesh(
           track(new THREE.BoxGeometry(1.4, 0.05, 0.8)),
@@ -759,8 +766,9 @@ export function buildMarsWorld(
         const a = (p * Math.PI * 2) / 3;
         wing.position.set(Math.cos(a) * 1.6, 0.35, Math.sin(a) * 1.6);
         wing.rotation.set(0.3, a, 0.25);
-        sg.add(wing);
+        proceduralLanderGroup.add(wing);
       }
+      sg.add(proceduralLanderGroup);
     } else if (site.id === 'site_abandoned_drone') {
       const body = new THREE.Mesh(
         track(new THREE.BoxGeometry(1.1, 0.42, 0.75)),
@@ -1002,6 +1010,82 @@ export function buildMarsWorld(
     }
   };
 
+  const applyRealWorldAssets = (assets: LoadedMarsAssets): void => {
+    if (assets.terrainMaps) {
+      const maps = assets.terrainMaps;
+      terrainMat.map = maps.sandDiff;
+      terrainMat.normalMap = maps.sandNor;
+      terrainMat.normalScale.set(1.25, 1.25);
+      terrainMat.roughnessMap = maps.sandRough;
+      terrainMat.aoMap = maps.sandAo;
+      terrainMat.aoMapIntensity = 0.68;
+      // Brighten slightly because vertexColors multiply against sand_diff albedo
+      terrainMat.color.setRGB(1.38, 1.26, 1.18);
+      terrainMat.needsUpdate = true;
+
+      outerMat.map = maps.rocksDiff;
+      outerMat.normalMap = maps.rocksNor;
+      outerMat.roughnessMap = maps.rocksRough;
+      outerMat.color.setHex(0xc97450);
+      outerMat.needsUpdate = true;
+
+      for (const cm of [caveRockMat, caveStrataMat, portalRockMat]) {
+        cm.map = maps.rocksDiff;
+        cm.normalMap = maps.rocksNor;
+        cm.roughnessMap = maps.rocksRough;
+        cm.needsUpdate = true;
+      }
+    }
+
+    // Re-tint InstancedMesh rocks to warm Martian rust/ochre/basalt so photoscanned textures stay vibrant
+    let tintSeed = 91;
+    const nextTintRand = () => {
+      tintSeed = (tintSeed * 16807) % 2147483647;
+      return (tintSeed - 1) / 2147483646;
+    };
+    const swapRockCategory = (
+      inst: THREE.InstancedMesh,
+      asset: NormalizedRockAsset | null,
+      biasOverride?: number,
+    ) => {
+      if (!asset) return;
+      inst.geometry = asset.geometry;
+      inst.material = asset.material;
+      const c = new THREE.Color();
+      for (let i = 0; i < inst.count; i++) {
+        const shade = 0.78 + nextTintRand() * 0.34;
+        const b = biasOverride ?? nextTintRand();
+        if (b < 0.35) {
+          c.setRGB(0.76 * shade, 0.31 * shade, 0.19 * shade); // Deep Martian rust
+        } else if (b < 0.7) {
+          c.setRGB(0.68 * shade, 0.37 * shade, 0.24 * shade); // Iron sandstone
+        } else {
+          c.setRGB(0.54 * shade, 0.27 * shade, 0.21 * shade); // Dark basalt
+        }
+        inst.setColorAt(i, c);
+      }
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      inst.computeBoundingBox();
+    };
+
+    swapRockCategory(gravelInstanced, assets.rocks.gravel);
+    swapRockCategory(climbableInstanced, assets.rocks.climbable);
+    swapRockCategory(bedrockInstanced, assets.rocks.bedrock);
+    swapRockCategory(strataInstanced, assets.rocks.strata, 0.45);
+    swapRockCategory(yardangInstanced, assets.rocks.yardang, 0.2);
+
+    if (assets.vikingLanderGroup && oldLanderSiteGroup) {
+      if (proceduralLanderGroup) {
+        proceduralLanderGroup.visible = false;
+      }
+      const lander = assets.vikingLanderGroup;
+      lander.position.set(0, 0, 0);
+      lander.rotation.y = 0.45;
+      oldLanderSiteGroup.add(lander);
+    }
+  };
+
   return {
     terrainMesh,
     skyUniforms,
@@ -1022,6 +1106,7 @@ export function buildMarsWorld(
     caveLights,
     syncCollectiblesVisibility,
     updateWorldMarkers,
+    applyRealWorldAssets,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },

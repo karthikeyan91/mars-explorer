@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { groundHeightAt, STATION_BAY_POS, STATION_CENTER } from '../game/terrainMath';
+import { LoadedMarsAssets } from './assetLoader';
 import { ProceduralTextureSet } from './proceduralTextures';
 
 export interface StationCollider {
@@ -13,6 +14,7 @@ export interface StationBuildResult {
   radarDish: THREE.Group;
   bayBeaconLight: THREE.PointLight;
   colliders: StationCollider[];
+  applyRealStationModels: (assets: LoadedMarsAssets) => void;
   dispose: () => void;
 }
 
@@ -94,7 +96,10 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
     }),
   );
 
-  // 1. Main Octagonal Laboratory & Habitation Module (with visible interior through observation windows)
+  // 1. Procedural Habitat Module Group (swapped cleanly when NASA Habitat GLB finishes loading)
+  const proceduralHabGroup = new THREE.Group();
+  group.add(proceduralHabGroup);
+
   const habRadius = 5.4;
   const habWall = new THREE.Mesh(
     track(new THREE.CylinderGeometry(habRadius, habRadius + 0.35, 3.6, 8, 1, false)),
@@ -103,7 +108,7 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   habWall.position.set(-2.5, 1.8, -1.5);
   habWall.castShadow = !isSoftwareGl;
   habWall.receiveShadow = true;
-  group.add(habWall);
+  proceduralHabGroup.add(habWall);
   addCollider(-2.5, -1.5, habRadius + 0.7);
 
   // Domed Roof Cap seated flush with structural collar ring
@@ -112,7 +117,7 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
     darkMetalMat,
   );
   collarRing.position.set(-2.5, 3.6, -1.5);
-  group.add(collarRing);
+  proceduralHabGroup.add(collarRing);
 
   const domeRoof = new THREE.Mesh(
     track(new THREE.SphereGeometry(habRadius * 0.98, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)),
@@ -121,17 +126,16 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   domeRoof.scale.set(1, 0.62, 1);
   domeRoof.position.set(-2.5, 3.6, -1.5);
   domeRoof.castShadow = !isSoftwareGl;
-  group.add(domeRoof);
+  proceduralHabGroup.add(domeRoof);
 
-  // Observation Window Bay (facing south toward rover spawn + charging bay) with interior consoles/bunks/sample racks
+  // Observation Window Bay
   const obsBay = new THREE.Group();
   obsBay.position.set(-2.5, 1.75, 3.8);
-  group.add(obsBay);
+  proceduralHabGroup.add(obsBay);
 
   const bayFrame = new THREE.Mesh(track(new THREE.BoxGeometry(4.6, 2.5, 1.6)), darkMetalMat);
   obsBay.add(bayFrame);
 
-  // Recessed illuminated interior room behind glass
   const interiorBack = new THREE.Mesh(
     track(new THREE.BoxGeometry(4.1, 2.0, 0.2)),
     track(new THREE.MeshStandardMaterial({ color: 0x3b4452, roughness: 0.85 })),
@@ -139,7 +143,6 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   interiorBack.position.set(0, 0, 0.45);
   obsBay.add(interiorBack);
 
-  // Old flickering diagnostic monitors, lab bench & dusty sample racks visible inside
   const monitor1 = new THREE.Mesh(track(new THREE.BoxGeometry(0.75, 0.48, 0.14)), interiorAmberMat);
   monitor1.position.set(-1.1, 0.2, 0.62);
   obsBay.add(monitor1);
@@ -157,31 +160,29 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   obsGlass.renderOrder = 2;
   obsBay.add(obsGlass);
 
-  // Subtle warm interior light spilling through observation window
+  // Subtle warm interior light spilling near station front
   const labInteriorLight = new THREE.PointLight(0xf59e0b, 2.8, 13, 1.6);
   labInteriorLight.position.set(-2.5, 2.0, 5.2);
   group.add(labInteriorLight);
 
-  // 2. Pressurized Airlock Corridor & Secondary Sample Storage / Equipment Module
+  // 2. Pressurized Airlock Corridor & Secondary Sample Storage Module (part of procedural fallback)
   const airlockTunnel = new THREE.Mesh(track(new THREE.BoxGeometry(4.2, 2.4, 2.2)), darkMetalMat);
   airlockTunnel.position.set(-9.2, 1.2, -1.5);
   airlockTunnel.castShadow = !isSoftwareGl;
-  group.add(airlockTunnel);
-  addCollider(-9.2, -1.5, 2.4);
+  proceduralHabGroup.add(airlockTunnel);
+  addCollider(-7.5, -1.5, 2.8);
 
   const storagePod = new THREE.Mesh(track(new THREE.CylinderGeometry(2.8, 3.0, 3.1, 6)), shellMat);
   storagePod.position.set(-13.2, 1.55, -1.5);
   storagePod.castShadow = !isSoftwareGl;
   storagePod.receiveShadow = true;
-  group.add(storagePod);
-  addCollider(-13.2, -1.5, 3.4);
+  proceduralHabGroup.add(storagePod);
 
-  // Airlock Hatch facing East toward Rover Bay
   const airlockDoor = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, 2.3, 1.9)), rustyTrussMat);
   airlockDoor.position.set(2.9, 1.15, -1.5);
-  group.add(airlockDoor);
+  proceduralHabGroup.add(airlockDoor);
 
-  // 3. Exterior Rover Charging & Maintenance Bay at STATION_BAY_POS (11, -22) -> local (+11, +6)
+  // 3. Exterior Rover Charging & Maintenance Bay at STATION_BAY_POS (11, -22)
   const bayLocalX = STATION_BAY_POS.x - STATION_CENTER.x;
   const bayLocalZ = STATION_BAY_POS.z - STATION_CENTER.z;
 
@@ -190,7 +191,6 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   padMesh.receiveShadow = true;
   group.add(padMesh);
 
-  // Overhead Maintenance Gantry Arch (wide enough for rover to drive cleanly underneath!)
   const pillarGeo = track(new THREE.BoxGeometry(0.45, 4.4, 0.45));
   for (const px of [-3.6, 3.6]) {
     const p = new THREE.Mesh(pillarGeo, rustyTrussMat);
@@ -204,7 +204,6 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   gantryBeam.castShadow = !isSoftwareGl;
   group.add(gantryBeam);
 
-  // Charging Pylon + Beacon Light
   const chargerBox = new THREE.Mesh(track(new THREE.BoxGeometry(0.85, 1.85, 0.7)), darkMetalMat);
   chargerBox.position.set(bayLocalX + 3.4, 0.95, bayLocalZ + 1.8);
   group.add(chargerBox);
@@ -227,20 +226,24 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
   bayBeaconLight.position.set(bayLocalX, 3.9, bayLocalZ);
   group.add(bayBeaconLight);
 
-  // 4. High-Gain Communications Tower (tall landmark visible across the valley!)
+  // 4. High-Gain Communications Tower (upgraded with NASA 70m DSN Dish GLB when loaded)
+  const towerGroup = new THREE.Group();
+  towerGroup.position.set(-14.2, 0, -9.5);
+  group.add(towerGroup);
+  addCollider(-14.2, -9.5, 2.3);
+
   const towerBase = new THREE.Mesh(track(new THREE.CylinderGeometry(0.7, 1.25, 1.1, 6)), darkMetalMat);
-  towerBase.position.set(-8.5, 0.55, -8.5);
-  group.add(towerBase);
-  addCollider(-8.5, -8.5, 1.5);
+  towerBase.position.set(0, 0.55, 0);
+  towerGroup.add(towerBase);
 
   const mastTower = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.52, 10.5, 8)), rustyTrussMat);
-  mastTower.position.set(-8.5, 5.8, -8.5);
+  mastTower.position.set(0, 5.8, 0);
   mastTower.castShadow = !isSoftwareGl;
-  group.add(mastTower);
+  towerGroup.add(mastTower);
 
   const radarDish = new THREE.Group();
-  radarDish.position.set(-8.5, 10.8, -8.5);
-  group.add(radarDish);
+  radarDish.position.set(0, 10.8, 0);
+  towerGroup.add(radarDish);
 
   const bigDishPts = [
     new THREE.Vector2(0, 0),
@@ -275,14 +278,13 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
     const panel = new THREE.Mesh(panelGeo, solarMat);
     panel.position.set(px, 1.32, pz);
     panel.rotation.x = 0.42;
-    // One damaged tilted array for environmental storytelling
     if (i === 2) panel.rotation.z = 0.24;
     panel.castShadow = !isSoftwareGl;
     group.add(panel);
     addCollider(px, pz, 1.6);
   }
 
-  // 6. Scattered Equipment Crates, Fuel Cylinders & Broken Weather Mast
+  // 6. Scattered Equipment Crates
   const crateGeo = track(new THREE.BoxGeometry(1.15, 0.95, 1.05));
   const cratePositions = [
     [3.8, 4.2, 0.3],
@@ -300,11 +302,33 @@ export function buildAbandonedStation(textures: ProceduralTextureSet, isSoftware
     addCollider(cx, cz, 0.85);
   }
 
+  const applyRealStationModels = (assets: LoadedMarsAssets): void => {
+    if (assets.habitatGroup) {
+      proceduralHabGroup.visible = false;
+      const habModel = assets.habitatGroup;
+      habModel.position.set(-2.6, 0, -1.5);
+      group.add(habModel);
+    }
+
+    if (assets.dsnDishGroup) {
+      towerBase.visible = true;
+      towerBase.scale.set(2.35, 1.4, 2.35);
+      towerBase.position.set(0, 0.75, 0);
+      mastTower.visible = false;
+      bigDish.visible = false;
+      radarDish.position.set(0, 0, 0);
+      towerLight.position.set(0, 12.6, 0);
+      assets.dsnDishGroup.position.set(0, 1.25, 0);
+      radarDish.add(assets.dsnDishGroup);
+    }
+  };
+
   return {
     group,
     radarDish,
     bayBeaconLight,
     colliders,
+    applyRealStationModels,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },

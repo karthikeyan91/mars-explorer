@@ -17,6 +17,7 @@ import {
   transferStorageToStation,
 } from './game/simulation';
 import {
+  DustDensity,
   GamePhase,
   InstrumentId,
   InstrumentResult,
@@ -112,6 +113,15 @@ export default function App() {
   });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [dustDensity, setDustDensity] = useState<DustDensity>(() => {
+    try {
+      const saved = localStorage.getItem('mars_rover_dust_density_v1');
+      if (saved === 'off' || saved === 'low' || saved === 'normal') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'normal';
+  });
 
   // Progression & 20-Item Storage State
   const [researchPoints, setResearchPoints] = useState(25);
@@ -357,6 +367,10 @@ export default function App() {
     };
   }, [handleInstrumentComplete, handleUnifiedInteract, showToast]);
 
+  useEffect(() => {
+    engineRef.current?.setDustDensity(dustDensity);
+  }, [dustDensity]);
+
   // Global keyboard shortcuts for Title start, Pause resume, Mute
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -489,6 +503,21 @@ export default function App() {
     soundRef.current?.playDiscoveryFanfare(true);
   };
 
+  const handleChangeDustDensity = useCallback(
+    (next: DustDensity) => {
+      setDustDensity(next);
+      engineRef.current?.setDustDensity(next);
+      try {
+        localStorage.setItem('mars_rover_dust_density_v1', next);
+      } catch {
+        // ignore storage errors
+      }
+      const label = next === 'off' ? 'Off' : next === 'low' ? 'Low' : 'Full';
+      showToast(`Dust effects: ${label}`);
+    },
+    [showToast],
+  );
+
   const totalCollectedCount = getStorageCount(roverStorage) + getStorageCount(stationVault);
 
   return (
@@ -516,6 +545,7 @@ export default function App() {
           transmittedToEarth={transmittedToEarth}
           roverStorage={roverStorage}
           muted={muted}
+          dustDensity={dustDensity}
           interactPrompt={interactPrompt}
           waypointSiteId={waypointSiteId}
           toastMessage={toastMessage}
@@ -526,6 +556,7 @@ export default function App() {
               return next;
             });
           }}
+          onChangeDustDensity={handleChangeDustDensity}
           onOpenMap={() => setActiveModal('map')}
           onOpenStorage={() => setActiveModal('storage')}
           onSaveGame={handleSaveGame}
@@ -601,6 +632,8 @@ export default function App() {
         <PauseModal
           discoveredCount={discoveredSiteIds.length}
           storageCount={totalCollectedCount}
+          dustDensity={dustDensity}
+          onChangeDustDensity={handleChangeDustDensity}
           onResume={() => setGamePhase('playing')}
           onSave={handleSaveGame}
           onShowControls={() => {

@@ -1,10 +1,13 @@
 import React from 'react';
-import { CheckCircle2, Gamepad2, X } from 'lucide-react';
+import { CheckCircle2, Gamepad2, Wind, X } from 'lucide-react';
+import { DustDensity } from '../game/types';
 import { MicroscopeCanvas } from './MicroscopeCanvas';
 
 interface PauseModalProps {
   discoveredCount: number;
   storageCount: number;
+  dustDensity: DustDensity;
+  onChangeDustDensity: (density: DustDensity) => void;
   onResume: () => void;
   onSave: () => void;
   onShowControls: () => void;
@@ -14,6 +17,8 @@ interface PauseModalProps {
 export const PauseModal: React.FC<PauseModalProps> = ({
   discoveredCount,
   storageCount,
+  dustDensity,
+  onChangeDustDensity,
   onResume,
   onSave,
   onShowControls,
@@ -44,6 +49,35 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <div className="p-3 rounded-lg bg-[#121927] border border-slate-800">
             <div className="text-xs text-slate-400">Items Collected</div>
             <div className="text-xl font-mono-tabular font-bold text-amber-300">{storageCount}</div>
+          </div>
+        </div>
+
+        <div className="p-3 rounded-lg bg-[#121927] border border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+            <Wind className="w-4 h-4 text-amber-400" aria-hidden="true" />
+            <span>Dust Density</span>
+          </div>
+          <div className="flex items-center bg-slate-900 rounded-lg p-0.5 border border-slate-800">
+            {(
+              [
+                ['off', 'Off'],
+                ['low', 'Low'],
+                ['normal', 'Full'],
+              ] as Array<[DustDensity, string]>
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => onChangeDustDensity(val)}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  dustDensity === val
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 

@@ -20,9 +20,11 @@ import {
   Sun,
   Volume2,
   VolumeX,
+  Wind,
 } from 'lucide-react';
 import { getSimpleClueText, getStorageCount } from '../game/simulation';
 import {
+  DustDensity,
   RoverTelemetry,
   SpeedMode,
   StorageItem,
@@ -37,6 +39,7 @@ interface GameHudProps {
   transmittedToEarth: boolean;
   roverStorage: StorageItem[];
   muted: boolean;
+  dustDensity: DustDensity;
   interactPrompt: {
     action: 'collectible' | 'station' | 'site' | null;
     targetId: string | null;
@@ -45,6 +48,7 @@ interface GameHudProps {
   waypointSiteId: string | null;
   toastMessage: string | null;
   onToggleMute: () => void;
+  onChangeDustDensity: (density: DustDensity) => void;
   onOpenMap: () => void;
   onOpenStorage: () => void;
   onSaveGame: () => void;
@@ -81,10 +85,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   transmittedToEarth,
   roverStorage,
   muted,
+  dustDensity,
   interactPrompt,
   waypointSiteId,
   toastMessage,
   onToggleMute,
+  onChangeDustDensity,
   onOpenMap,
   onOpenStorage,
   onSaveGame,
@@ -537,6 +543,29 @@ export const GameHud: React.FC<GameHudProps> = ({
             >
               <Eye className="w-4 h-4 text-cyan-400" aria-hidden="true" />
               {telemetry.cameraMode === 'first' ? '1st View [V]' : '3rd View [V]'}
+            </button>
+
+            {/* Dust Density */}
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                const next: DustDensity =
+                  dustDensity === 'normal' ? 'low' : dustDensity === 'low' ? 'off' : 'normal';
+                onChangeDustDensity(next);
+              }}
+              title="Change airborne & wheel dust density"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                dustDensity === 'off'
+                  ? 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800'
+                  : dustDensity === 'low'
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/25'
+                    : 'bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <Wind className="w-4 h-4 text-amber-300" aria-hidden="true" />
+              Dust: {dustDensity === 'normal' ? 'Full' : dustDensity === 'low' ? 'Low' : 'Off'}
             </button>
           </div>
         )}

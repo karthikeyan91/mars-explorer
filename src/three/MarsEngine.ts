@@ -46,6 +46,7 @@ import {
 } from '../game/terrainMath';
 import {
   CameraMode,
+  DustDensity,
   GamePhase,
   InstrumentId,
   InstrumentResult,
@@ -205,6 +206,7 @@ export class MarsEngine {
   private headlightsOn = false;
   private speedMode: SpeedMode = 'drive';
   private cameraMode: CameraMode = 'third';
+  private dustDensity: DustDensity = 'normal';
   private upgrades: UpgradeId[] = [];
   private highestStoryStage = 0;
   private discoveredSiteIds = new Set<string>();
@@ -661,6 +663,14 @@ export class MarsEngine {
   public setSpeedMode(mode: SpeedMode): void {
     this.speedMode = mode;
     this.emitTelemetryNow();
+  }
+
+  public setDustDensity(density: DustDensity): void {
+    this.dustDensity = density;
+    const isOff = density === 'off';
+    this.world.dustPoints.visible = !isOff;
+    this.wheelDustPoints.visible = !isOff;
+    this.world.dustPoints.geometry.setDrawRange(0, density === 'low' ? 360 : Infinity);
   }
 
   public cleanSolarPanels(): void {
@@ -1614,6 +1624,9 @@ export class MarsEngine {
   }
 
   private updateWheelDustParticles(dt: number): void {
+    if (this.dustDensity === 'off') return;
+    const densityMult = this.dustDensity === 'low' ? 0.35 : 1;
+
     const absSpeed = Math.abs(this.roverSpeed);
     const dirX = -Math.sin(this.roverHeading);
     const dirZ = -Math.cos(this.roverHeading);
@@ -1623,7 +1636,7 @@ export class MarsEngine {
 
     // 1. Wheel-kick regolith dust when driving on the surface
     if (this.gamePhase === 'playing' && absSpeed > 0.35 && this.thrusterState.hoverOffsetY < 0.14) {
-      const rate = (12 + absSpeed * 7.5) * (0.45 + this.lastMobility.dustKickIntensity * 0.9);
+      const rate = (12 + absSpeed * 7.5) * (0.45 + this.lastMobility.dustKickIntensity * 0.9) * densityMult;
       this.wheelDustSpawnAccum += rate * dt;
       while (this.wheelDustSpawnAccum >= 1) {
         this.wheelDustSpawnAccum -= 1;
@@ -1649,10 +1662,11 @@ export class MarsEngine {
     }
 
     // 2. Radial ground dust clouds & scattering soil beneath all 4 corner thrusters
+    const dustOpacityScale = this.dustDensity === 'low' ? 0.52 : 1;
     this.wheelDustMat.size = this.thrusterState.active ? 0.96 : 0.46;
-    this.wheelDustMat.opacity = this.thrusterState.active ? 0.84 : 0.66;
+    this.wheelDustMat.opacity = (this.thrusterState.active ? 0.84 : 0.66) * dustOpacityScale;
     if (this.gamePhase === 'playing' && this.thrusterState.active) {
-      this.thrusterDustAccum += 85 * dt;
+      this.thrusterDustAccum += 85 * densityMult * dt;
       while (this.thrusterDustAccum >= 1) {
         this.thrusterDustAccum -= 1;
         const c = this.rover.thrusterCorners[Math.floor(Math.random() * this.rover.thrusterCorners.length)];
@@ -1720,8 +1734,10 @@ export class MarsEngine {
     const sy = Math.sin(elev);
     const sz = Math.cos(sunAz) * Math.cos(elev) * 0.55;
 
+    const dustVisualScale = this.dustDensity === 'off' ? 0 : this.dustDensity === 'low' ? 0.45 : 1;
     this.world.skyUniforms.uSunDir.value.set(sx, sy, sz).normalize();
-    this.world.skyUniforms.uStormFactor.value = this.weather.intensity;
+    this.world.skyUniforms.uStormFactor.value =
+      this.weather.intensity * (this.dustDensity === 'off' ? 0.35 : this.dustDensity === 'low' ? 0.65 : 1);
 
     // Position sun shadow camera centered near rover so shadows stay crisp across the whole map
     this.sunLight.position.set(
@@ -1738,17 +1754,18 @@ export class MarsEngine {
 
     _tmpSkyTop.copy(_skyNightTop).lerp(_skyDayTop, dayWeight).lerp(_skySunsetTop, sunsetWeight * 0.75);
     _tmpSkyHor.copy(_skyNightHor).lerp(_skyDayHor, dayWeight).lerp(_skySunsetHor, sunsetWeight * 0.85);
-    _tmpSkyHor.lerp(_fogStorm, this.weather.intensity * 0.65);
+    _tmpSkyHor.lerp(_fogStorm, this.weather.intensity * 0.65 * (0.4 + 0.6 * dustVisualScale));
 
     this.world.skyUniforms.uTopColor.value.copy(_tmpSkyTop);
     this.world.skyUniforms.uHorizonColor.value.copy(_tmpSkyHor);
 
     // Darken atmosphere & fog density when inside the subsurface lavatube or at night
     const caveDark = insideCave ? 0.92 : 0;
+    const stormFogScale = this.dustDensity === 'off' ? 0.15 : this.dustDensity === 'low' ? 0.5 : 1;
     this.fog.color.copy(_tmpSkyHor).lerp(_skyNightTop, caveDark);
     this.fog.density = insideCave
       ? 0.026
-      : 0.0028 + this.weather.intensity * 0.016;
+      : 0.0028 + this.weather.intensity * 0.016 * stormFogScale;
     (this.scene.background as THREE.Color).copy(this.fog.color);
 
     this.sunLight.intensity = insideCave
@@ -1774,25 +1791,27 @@ export class MarsEngine {
     );
 
     // Dust particle stream centered around rover
-    const pos = this.world.dustPositions;
-    const vel = this.world.dustVelocities;
-    const windScale = (1 + this.weather.intensity * 5.2) * dt * 8;
-    for (let i = 0; i < pos.length; i += 3) {
-      pos[i] += vel[i] * windScale;
-      pos[i + 1] += vel[i + 1] * dt * 2;
-      pos[i + 2] += vel[i + 2] * windScale;
+    if (this.dustDensity !== 'off') {
+      const pos = this.world.dustPositions;
+      const vel = this.world.dustVelocities;
+      const windScale = (1 + this.weather.intensity * 5.2) * dt * 8;
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i] += vel[i] * windScale;
+        pos[i + 1] += vel[i + 1] * dt * 2;
+        pos[i + 2] += vel[i + 2] * windScale;
 
-      if (pos[i] - this.roverX > 70) pos[i] -= 140;
-      if (pos[i] - this.roverX < -70) pos[i] += 140;
-      if (pos[i + 2] - this.roverZ > 70) pos[i + 2] -= 140;
-      if (pos[i + 2] - this.roverZ < -70) pos[i + 2] += 140;
-      const gY = groundHeightAt(pos[i], pos[i + 2]);
-      if (pos[i + 1] < gY + 0.2 || pos[i + 1] > gY + 18) {
-        pos[i + 1] = gY + 0.4 + Math.random() * 14;
+        if (pos[i] - this.roverX > 70) pos[i] -= 140;
+        if (pos[i] - this.roverX < -70) pos[i] += 140;
+        if (pos[i + 2] - this.roverZ > 70) pos[i + 2] -= 140;
+        if (pos[i + 2] - this.roverZ < -70) pos[i + 2] += 140;
+        const gY = groundHeightAt(pos[i], pos[i + 2]);
+        if (pos[i + 1] < gY + 0.2 || pos[i + 1] > gY + 18) {
+          pos[i + 1] = gY + 0.4 + Math.random() * 14;
+        }
       }
+      this.world.dustPoints.geometry.attributes.position.needsUpdate = true;
     }
-    this.world.dustPoints.geometry.attributes.position.needsUpdate = true;
-    this.world.dustMat.opacity = insideCave ? 0.03 : 0.14 + this.weather.intensity * 0.58;
+    this.world.dustMat.opacity = (insideCave ? 0.03 : 0.14 + this.weather.intensity * 0.58) * dustVisualScale;
   }
 
   private updateCamera(dt: number): void {

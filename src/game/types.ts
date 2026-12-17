@@ -4,6 +4,8 @@ export type CameraMode = 'third' | 'first';
 
 export type SpeedMode = 'crawl' | 'drive' | 'boost';
 
+export type DustDensity = 'off' | 'low' | 'normal';
+
 export type ThrusterStatus = 'ready' | 'active' | 'cooling' | 'low_battery';
 
 export type StuckReason = 'pit' | 'sand' | 'slope' | 'rock' | 'tilt' | null;

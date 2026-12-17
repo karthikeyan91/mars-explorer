@@ -8,6 +8,7 @@ import {
   Compass,
   Eye,
   Flame,
+  Gamepad2,
   HelpCircle,
   Lightbulb,
   Map as MapIcon,
@@ -137,12 +138,17 @@ export const GameHud: React.FC<GameHudProps> = ({
         ? 'Shaded'
         : 'Night';
 
+  const interactKey = telemetry.gamepadConnected
+    ? telemetry.gamepadType === 'dualsense'
+      ? '[E / ✕]'
+      : '[E / A]'
+    : '[E]';
   const interactLabel =
     interactPrompt.action === 'collectible'
-      ? `[E] Pick Up ${interactPrompt.label ?? 'Item'}`
+      ? `${interactKey} Pick Up ${interactPrompt.label ?? 'Item'}`
       : interactPrompt.action === 'station'
-        ? '[E] Open Research Station'
-        : `[E] Check ${interactPrompt.label ?? 'Spot'}`;
+        ? `${interactKey} Open Research Station`
+        : `${interactKey} Check ${interactPrompt.label ?? 'Spot'}`;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none">
@@ -274,6 +280,20 @@ export const GameHud: React.FC<GameHudProps> = ({
                 {thrusterBadge.text}
               </span>
             </div>
+
+            {telemetry.gamepadConnected && (
+              <div
+                className="flex items-center gap-1 text-[11px] font-semibold text-sky-300"
+                title={
+                  telemetry.gamepadType === 'dualsense'
+                    ? 'PS5 DualSense Controller Connected'
+                    : 'Controller Connected'
+                }
+              >
+                <Gamepad2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{telemetry.gamepadType === 'dualsense' ? 'DualSense' : 'Pad'}</span>
+              </div>
+            )}
           </div>
 
           {/* Simple Clue Strip (plain English, no coordinates) */}
@@ -388,7 +408,12 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="fixed bottom-44 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg bg-amber-950/92 border border-amber-400 text-amber-100 shadow-xl flex items-center gap-2 text-xs font-semibold animate-pulse">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
           <span>
-            {STUCK_LABELS[telemetry.stuckReason ?? 'pit'] ?? 'Rover Stuck!'} Hold [Shift] or Boost to break free!
+            {STUCK_LABELS[telemetry.stuckReason ?? 'pit'] ?? 'Rover Stuck!'}{' '}
+            {telemetry.gamepadConnected
+              ? telemetry.gamepadType === 'dualsense'
+                ? 'Hold [Shift] or ○ / L1 to break free!'
+                : 'Hold [Shift] or B / LB to break free!'
+              : 'Hold [Shift] or Boost to break free!'}
           </span>
         </div>
       )}

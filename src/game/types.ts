@@ -181,6 +181,8 @@ export interface RoverTelemetry {
   hoverOffsetY: number;
   isStuck: boolean;
   stuckReason: StuckReason;
+  gamepadConnected: boolean;
+  gamepadType: 'dualsense' | 'generic' | null;
 }
 
 export interface MissionLogEntry {

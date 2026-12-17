@@ -57,6 +57,15 @@ import {
   WeatherState,
 } from '../game/types';
 import { DISCOVERY_SITES } from '../game/worldData';
+import {
+  ControllerKind,
+  EMPTY_GAMEPAD_SNAPSHOT,
+  GamepadButtonsState,
+  GamepadControlSnapshot,
+  isDualSenseGamepad,
+  readDualSenseInput,
+  selectPreferredGamepad,
+} from '../game/gamepad';
 import { buildMarsWorld, MarsWorldHandle } from './marsWorldBuilder';
 import { createProceduralTextures, ProceduralTextureSet } from './proceduralTextures';
 import { buildMarsRover, RoverRig } from './roverBuilder';
@@ -66,7 +75,7 @@ export interface EngineCallbacks {
   onTelemetry: (telemetry: RoverTelemetry, solDay: number, solTime: number, clockLabel: string, ambientTempC: number, phaseLabel: string, weather: WeatherState) => void;
   onInstrumentComplete: (result: InstrumentResult, siteDiscoveredId: string | null) => void;
   onInteractPrompt: (action: 'collectible' | 'station' | 'site' | null, targetId: string | null, label?: string | null) => void;
-  onShortcutKey: (key: 'map' | 'inventory' | 'pause' | 'help' | 'interact') => void;
+  onShortcutKey: (key: 'map' | 'inventory' | 'pause' | 'help' | 'interact' | 'start' | 'close_modal') => void;
   onToast: (message: string) => void;
 }
 
@@ -206,8 +215,11 @@ export class MarsEngine {
   private isStuck = false;
   private stuckReason: StuckReason = null;
 
-  // Gamepad edge-trigger memory
-  private prevPadButtons: Record<number, boolean> = {};
+  // Gamepad / DualSense state & edge-trigger memory
+  private prevPadButtons: Partial<Record<keyof GamepadButtonsState, boolean>> = {};
+  private gamepadConnected = false;
+  private gamepadType: ControllerKind | null = null;
+  private lastRumbleMs = 0;
 
   // Camera orbit & First-person NavCam look
   private orbitYaw = 0.35;
@@ -367,6 +379,8 @@ export class MarsEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('gamepadconnected', this.onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     const dom = this.renderer.domElement;
@@ -376,6 +390,33 @@ export class MarsEngine {
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('webglcontextlost', this.onContextLost);
   }
+
+  private onGamepadConnected = (e: GamepadEvent): void => {
+    this.prevPadButtons = {};
+    this.gamepadConnected = true;
+    const isDs = isDualSenseGamepad(e.gamepad?.id);
+    this.gamepadType = isDs ? 'dualsense' : 'generic';
+    this.callbacks.onToast(
+      isDs
+        ? 'PS5 DualSense controller connected! Hold ○ or L1 for Blue Thrusters.'
+        : 'Controller connected! Hold B or LB for Blue Thrusters.',
+    );
+  };
+
+  private onGamepadDisconnected = (): void => {
+    this.prevPadButtons = {};
+    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
+      const remaining = selectPreferredGamepad(navigator.getGamepads());
+      if (remaining) {
+        this.gamepadConnected = true;
+        this.gamepadType = isDualSenseGamepad(remaining.id) ? 'dualsense' : 'generic';
+        return;
+      }
+    }
+    this.gamepadConnected = false;
+    this.gamepadType = null;
+    this.callbacks.onToast('Controller disconnected.');
+  };
 
   private onContextLost = (e: Event): void => {
     e.preventDefault();
@@ -821,7 +862,7 @@ export class MarsEngine {
 
     // 2. Rover Driving, Emergency Thrusters, Surface Traction, Energy, and Arm Animation when playing
     let throttleRatio = 0;
-    const pad = this.pollGamepad();
+    const pad = this.pollGamepad(wallDt, nowMs);
     const cap = getBatteryCapacityWh(this.upgrades);
     const curBatteryPct = (this.batteryWh / cap) * 100;
 
@@ -835,11 +876,11 @@ export class MarsEngine {
 
       const forward = clamp(keyForward + pad.forward, -1, 1);
       const steerInput = clamp(keySteer + pad.steer, -1, 1);
-      const braking = this.keys.has('Space') || pad.brake;
+      const braking = this.keys.has('Space') || pad.buttons.brake;
       const shiftHeld =
         this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Shift');
       const thrusterRequested =
-        (shiftHeld || this.hudThrusterPressed || pad.thruster) && !this.activeInstrument;
+        (shiftHeld || this.hudThrusterPressed || pad.buttons.thruster) && !this.activeInstrument;
 
       this.thrusterState = stepThrusterSystem({
         dt,
@@ -847,6 +888,12 @@ export class MarsEngine {
         requested: thrusterRequested,
         batteryPct: curBatteryPct,
       });
+
+      if (this.thrusterState.active) {
+        this.triggerDualSenseRumble(0.4, 0.2, 120, nowMs);
+      } else if (this.thrusterState.landingImpulse > 0.35) {
+        this.triggerDualSenseRumble(0.18, 0.52, 140, nowMs);
+      }
 
       if (thrusterRequested && this.thrusterState.status === 'low_battery') {
         this.sound.playWarningBeep();
@@ -1066,42 +1113,142 @@ export class MarsEngine {
     }
   }
 
-  private pollGamepad(): { forward: number; steer: number; brake: boolean; thruster: boolean } {
+  private stepSpeedMode(delta: 1 | -1): void {
+    const order: SpeedMode[] = ['crawl', 'drive', 'boost'];
+    const idx = order.indexOf(this.speedMode);
+    const nextIdx = clamp(idx + delta, 0, order.length - 1);
+    if (nextIdx !== idx) {
+      const next = order[nextIdx];
+      this.setSpeedMode(next);
+      const label = next === 'crawl' ? 'Slow' : next === 'drive' ? 'Fast' : 'Turbo';
+      this.callbacks.onToast(`Speed: ${label}`);
+    }
+  }
+
+  private triggerDualSenseRumble(
+    weakMagnitude: number,
+    strongMagnitude: number,
+    durationMs: number,
+    nowMs = performance.now(),
+  ): void {
+    if (nowMs - this.lastRumbleMs < 90) return;
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    const rawPad = selectPreferredGamepad(navigator.getGamepads());
+    const actuator = (
+      rawPad as (Gamepad & {
+        vibrationActuator?: {
+          playEffect?: (
+            type: string,
+            params: { startDelay: number; duration: number; weakMagnitude: number; strongMagnitude: number },
+          ) => Promise<unknown>;
+        };
+      }) | null
+    )?.vibrationActuator;
+    if (!actuator?.playEffect) return;
+    this.lastRumbleMs = nowMs;
+    try {
+      void actuator.playEffect('dual-rumble', {
+        startDelay: 0,
+        duration: durationMs,
+        weakMagnitude: clamp(weakMagnitude, 0, 1),
+        strongMagnitude: clamp(strongMagnitude, 0, 1),
+      });
+    } catch {
+      // Ignore browsers where vibrationActuator throws on disconnected/idle pads
+    }
+  }
+
+  private pollGamepad(dt: number, nowMs: number): GamepadControlSnapshot {
     if (typeof navigator === 'undefined' || !navigator.getGamepads) {
-      return { forward: 0, steer: 0, brake: false, thruster: false };
-    }
-    const pads = navigator.getGamepads();
-    const pad = pads?.[0];
-    if (!pad || !pad.connected) {
-      return { forward: 0, steer: 0, brake: false, thruster: false };
+      this.gamepadConnected = false;
+      this.gamepadType = null;
+      return EMPTY_GAMEPAD_SNAPSHOT;
     }
 
-    const deadzone = (v: number) => (Math.abs(v) < 0.18 ? 0 : v);
-    const axisSteer = -deadzone(pad.axes[0] ?? 0);
-    const axisFwd = -deadzone(pad.axes[1] ?? 0);
-    const rt = pad.buttons[7]?.value ?? 0;
-    const lt = pad.buttons[6]?.value ?? 0;
-    const forward = clamp(axisFwd + (rt > 0.15 ? rt : 0) - (lt > 0.15 ? lt : 0), -1, 1);
+    const rawPad = selectPreferredGamepad(navigator.getGamepads());
+    const snap = readDualSenseInput(rawPad);
+    this.gamepadConnected = snap.connected;
+    this.gamepadType = snap.kind;
 
-    const isPressed = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
-    const justPressed = (idx: number) => {
-      const cur = isPressed(idx);
-      const prev = Boolean(this.prevPadButtons[idx]);
-      this.prevPadButtons[idx] = cur;
+    if (!snap.connected) {
+      this.prevPadButtons = {};
+      return EMPTY_GAMEPAD_SNAPSHOT;
+    }
+
+    const justPressed = (key: keyof GamepadButtonsState): boolean => {
+      const cur = snap.buttons[key];
+      const prev = Boolean(this.prevPadButtons[key]);
+      this.prevPadButtons[key] = cur;
       return cur && !prev;
     };
 
-    if (justPressed(9)) this.callbacks.onShortcutKey('pause');
-    if (justPressed(8)) this.callbacks.onShortcutKey('map');
-    if (this.gamePhase === 'playing' && !this.modalOpen) {
-      if (justPressed(0)) this.callbacks.onShortcutKey('interact'); // A / Cross
-      if (justPressed(2)) this.toggleHeadlights(); // X / Square
-      if (justPressed(3)) this.toggleCameraMode(); // Y / Triangle
+    const jpInteract = justPressed('interact');
+    const jpBack = justPressed('back');
+    const jpHeadlights = justPressed('headlights');
+    const jpCamera = justPressed('cameraToggle');
+    const jpMap = justPressed('map');
+    const jpPause = justPressed('pause');
+    const jpBag = justPressed('bag');
+    const jpSpeedUp = justPressed('speedUp');
+    const jpSpeedDown = justPressed('speedDown');
+    const jpWipeDust = justPressed('wipeDust');
+    const jpResetCamera = justPressed('resetCamera');
+
+    if (this.gamePhase === 'title') {
+      if (jpInteract || jpPause) {
+        this.sound.unlock();
+        this.callbacks.onShortcutKey('start');
+      }
+      return snap;
     }
 
-    const thruster = isPressed(1) || isPressed(4); // B / Circle or LB
-    const brake = isPressed(5); // RB
-    return { forward, steer: axisSteer, brake, thruster };
+    if (this.modalOpen || this.gamePhase === 'paused') {
+      if (jpPause) {
+        this.callbacks.onShortcutKey('pause');
+      } else if (jpBack) {
+        this.callbacks.onShortcutKey('close_modal');
+      } else if (jpMap && this.gamePhase === 'playing') {
+        this.callbacks.onShortcutKey('map');
+      } else if (jpBag && this.gamePhase === 'playing') {
+        this.callbacks.onShortcutKey('inventory');
+      }
+      return snap;
+    }
+
+    // Playing state with no modal open
+    if (jpPause) this.callbacks.onShortcutKey('pause');
+    if (jpMap) this.callbacks.onShortcutKey('map');
+    if (jpBag) this.callbacks.onShortcutKey('inventory');
+
+    if (jpInteract) {
+      this.sound.unlock();
+      this.callbacks.onShortcutKey('interact');
+      this.triggerDualSenseRumble(0.32, 0.12, 85, nowMs);
+    }
+    if (jpHeadlights) this.toggleHeadlights();
+    if (jpCamera) this.toggleCameraMode();
+    if (jpSpeedUp) this.stepSpeedMode(1);
+    if (jpSpeedDown) this.stepSpeedMode(-1);
+    if (jpWipeDust) this.cleanSolarPanels();
+    if (jpResetCamera) {
+      this.orbitYaw = 0.35;
+      this.orbitPitch = 0.32;
+      this.navYaw = 0;
+      this.navPitch = -0.05;
+    }
+
+    // Right analog stick smooth camera orbit / 1st-person look
+    if (Math.abs(snap.lookX) > 0.01 || Math.abs(snap.lookY) > 0.01) {
+      if (this.cameraMode === 'first') {
+        this.navYaw = clamp(this.navYaw - snap.lookX * dt * 1.9, -1.5, 1.5);
+        this.navPitch = clamp(this.navPitch - snap.lookY * dt * 1.4, -0.55, 0.72);
+      } else {
+        this.orbitYaw -= snap.lookX * dt * 2.2;
+        this.orbitPitch = clamp(this.orbitPitch + snap.lookY * dt * 1.4, 0.1, 1.05);
+      }
+    }
+
+    return snap;
   }
 
   private emitTelemetryNow(
@@ -1184,6 +1331,8 @@ export class MarsEngine {
         hoverOffsetY: this.thrusterState.hoverOffsetY,
         isStuck: this.isStuck,
         stuckReason: this.stuckReason,
+        gamepadConnected: this.gamepadConnected,
+        gamepadType: this.gamepadType,
       },
       this.solDay,
       this.solTime,
@@ -1695,6 +1844,8 @@ export class MarsEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('gamepadconnected', this.onGamepadConnected);
+    window.removeEventListener('gamepaddisconnected', this.onGamepadDisconnected);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
     const dom = this.renderer.domElement;

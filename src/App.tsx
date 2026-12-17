@@ -74,6 +74,8 @@ const INITIAL_TELEMETRY: RoverTelemetry = {
   hoverOffsetY: 0,
   isStuck: false,
   stuckReason: null,
+  gamepadConnected: false,
+  gamepadType: null,
 };
 
 export default function App() {
@@ -307,6 +309,21 @@ export default function App() {
         setInteractPrompt({ action, targetId, label: label ?? null });
       },
       onShortcutKey: (key) => {
+        if (key === 'start') {
+          if (stateRef.current.gamePhase === 'title') {
+            if (savedSnapshot) handleContinueSaved();
+            else handleStartNew();
+          }
+          return;
+        }
+        if (key === 'close_modal') {
+          if (stateRef.current.activeModal) {
+            setActiveModal(null);
+          } else if (stateRef.current.gamePhase === 'paused') {
+            setGamePhase('playing');
+          }
+          return;
+        }
         if (key === 'pause') {
           if (stateRef.current.activeModal) {
             setActiveModal(null);

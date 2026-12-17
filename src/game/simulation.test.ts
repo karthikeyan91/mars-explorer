@@ -21,6 +21,11 @@ import {
   deserializeSaveState,
 } from './simulation';
 import { DISCOVERY_SITES } from './worldData';
+import {
+  isDualSenseGamepad,
+  readDualSenseInput,
+  selectPreferredGamepad,
+} from './gamepad';
 
 test('terrain heightfield is continuous and station pad is flat & grounded', () => {
   const hCenter = groundHeightAt(STATION_CENTER.x, STATION_CENTER.z);
@@ -444,4 +449,87 @@ test('rover storage holds up to 20 items, removes single items, transfers to Res
   const afterPickup = findNearestCollectible(-7, 14, new Set(['wc_01']), []);
   assert.notEqual(afterPickup.item?.id, 'wc_01');
 });
+
+function makeMockGamepad(overrides: Partial<Gamepad>): Gamepad {
+  const buttons: GamepadButton[] = Array.from({ length: 18 }, () => ({
+    pressed: false,
+    touched: false,
+    value: 0,
+  }));
+  return {
+    axes: [0, 0, 0, 0],
+    buttons,
+    connected: true,
+    hapticActuators: [],
+    id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
+    index: 0,
+    mapping: 'standard',
+    timestamp: 100,
+    vibrationActuator: null as unknown as GamepadHapticActuator,
+    ...overrides,
+  };
+}
+
+test('DualSense selection and standard PS5 button, stick, trigger, and touchpad mapping work accurately', () => {
+  assert.equal(isDualSenseGamepad('DualSense Wireless Controller (Vendor: 054c Product: 0ce6)'), true);
+  assert.equal(isDualSenseGamepad('Xbox 360 Controller (Vendor: 045e Product: 028e)'), false);
+
+  const genericPad = makeMockGamepad({ id: 'Generic USB Pad', index: 0 });
+  const dualSensePad = makeMockGamepad({ index: 1 });
+  const picked = selectPreferredGamepad([genericPad, dualSensePad]);
+  assert.equal(picked?.index, 1);
+
+  // Press R2 (analog gas), Right Stick look right/up, Circle (thruster), Cross (interact), Touchpad (bag)
+  const btns = dualSensePad.buttons.map((b) => ({ ...b }));
+  btns[0] = { pressed: true, touched: true, value: 1 }; // Cross
+  btns[1] = { pressed: true, touched: true, value: 1 }; // Circle
+  btns[7] = { pressed: true, touched: true, value: 0.8 }; // R2 analog gas
+  btns[17] = { pressed: true, touched: true, value: 1 }; // Touchpad click
+  btns[12] = { pressed: true, touched: true, value: 1 }; // D-Pad Up
+
+  const snap = readDualSenseInput(
+    makeMockGamepad({
+      axes: [-0.5, 0, 0.7, -0.4],
+      buttons: btns,
+    }),
+  );
+
+  assert.equal(snap.connected, true);
+  assert.equal(snap.kind, 'dualsense');
+  assert.ok(snap.forward > 0.75, `R2 trigger should drive forward, got ${snap.forward}`);
+  assert.ok(snap.steer > 0.3, `Left Stick left should steer positive (+1), got ${snap.steer}`);
+  assert.ok(snap.lookX > 0.5 && snap.lookY < -0.2, 'Right Stick should control camera look');
+  assert.equal(snap.buttons.interact, true);
+  assert.equal(snap.buttons.thruster, true);
+  assert.equal(snap.buttons.bag, true);
+  assert.equal(snap.buttons.speedUp, true);
+});
+
+test('DualSense raw non-standard HID fallback maps axes, L2/R2 triggers, Cross/Circle, and hat D-pad', () => {
+  const btns: GamepadButton[] = Array.from({ length: 14 }, () => ({
+    pressed: false,
+    touched: false,
+    value: 0,
+  }));
+  btns[1] = { pressed: true, touched: true, value: 1 }; // Raw Cross
+  btns[4] = { pressed: true, touched: true, value: 1 }; // Raw L1 thruster
+  btns[13] = { pressed: true, touched: true, value: 1 }; // Raw Touchpad
+
+  // Axes: [LX=0, LY=0, RX=0.8, L2=-1(off), R2=+1(full), RY=0, ..., Hat=-1(Up)]
+  const rawPad = makeMockGamepad({
+    mapping: '' as GamepadMappingType,
+    axes: [0, 0, 0.8, -1, 1, 0, 0, 0, 0, -1],
+    buttons: btns,
+  });
+
+  const snap = readDualSenseInput(rawPad);
+  assert.equal(snap.kind, 'dualsense');
+  assert.ok(snap.forward > 0.95, `Raw R2 axis=+1 should give full forward, got ${snap.forward}`);
+  assert.ok(snap.lookX > 0.6, 'Raw Right Stick X should map cleanly');
+  assert.equal(snap.buttons.interact, true);
+  assert.equal(snap.buttons.thruster, true);
+  assert.equal(snap.buttons.bag, true);
+  assert.equal(snap.buttons.speedUp, true);
+});
+
 

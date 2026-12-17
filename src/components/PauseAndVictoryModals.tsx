@@ -134,9 +134,32 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({ onClose }) => {
             </div>
           ))}
 
-          <div className="pt-2 flex items-center gap-2 text-xs text-sky-300">
-            <Gamepad2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Controller ready! Left Stick drives, A picks up, Hold B or LB fires thrusters, Y changes camera.</span>
+          <div className="pt-3 border-t border-slate-800 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-sky-300">
+              <Gamepad2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>PS5 DualSense Controller Controls</span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+              {[
+                ['Left Stick / R2 & L2', 'Drive & Steer'],
+                ['Right Stick', 'Move Camera'],
+                ['Hold ○ or L1', 'Blue Thrusters'],
+                ['✕ (Cross)', 'Pick Up / Check / Start'],
+                ['Touchpad / ◀', 'Rover Storage Bag'],
+                ['Create / ▶', 'Mars Map'],
+                ['△ (Triangle)', '1st / 3rd Camera'],
+                ['□ (Square)', 'Headlights'],
+                ['R1', 'Brake / Stop'],
+                ['D-Pad ▲ / ▼', 'Slow / Fast / Turbo'],
+                ['L3 / R3', 'Wipe Dust / Reset View'],
+                ['Options', 'Pause Game'],
+              ].map(([btn, action]) => (
+                <div key={btn} className="flex items-center justify-between gap-2 text-slate-300">
+                  <span className="font-mono-tabular text-sky-300 font-semibold">{btn}</span>
+                  <span className="text-slate-400 text-right">{action}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
